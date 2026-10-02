@@ -124,6 +124,7 @@ function traduzErro(e) {
   if (/mime type|not supported/i.test(m)) return 'Tipo de arquivo não aceito. Rode a migração v2 no Supabase para liberar Excel, Word e imagens.';
   if (/arquivo_path|hash_sha256/i.test(m) && /null value|not-null/i.test(m)) return 'Falta rodar a migração v2 (supabase/migracao-v2.sql) no SQL Editor do Supabase.';
   if (/relatorio_arquivos/i.test(m) && /does not exist|schema cache/i.test(m)) return 'Falta rodar a migração v2 (supabase/migracao-v2.sql) no SQL Editor do Supabase.';
+  if (/tipo_equipamento|validade_indeterminada/i.test(m)) return 'Falta rodar a migração v5 (supabase/migracao-v5.sql) no SQL Editor do Supabase.';
   if (/exceeded the maximum|too large/i.test(m)) return 'Arquivo acima do limite de 50 MB.';
   if (/Failed to fetch|NetworkError/i.test(m)) return 'Sem conexão com o servidor.';
   return m;
@@ -333,12 +334,13 @@ function DemoAPI() {
   const pronto = Promise.all(rel.flatMap(r => r.arquivos).map(async a => { a.hash_sha256 = await sha256(blobs.get(a.arquivo_path)); }));
   const somaDias = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
   const docs = [
-    ['Espectrofotômetro UV-VIS — EQ-012', 'CAL-2026-0456', -120, 245], ['Balança analítica — EQ-003', 'RBC-78451/26', -200, 165],
-    ['pHmetro de bancada — EQ-021', 'CAL-2025-1180', -340, 25], ['Termômetro digital — EQ-034', 'RBC-66120/25', -400, -35],
-    ['Condutivímetro — EQ-018', 'CAL-2026-0212', -60, 305],
-  ].map(([equipamento, numero_certificado, cal, val]) => {
+    ['Multiparâmetro — EQ-041', 'CAL-2026-0456', -120, 245, 'Multiparâmetro'], ['Multiparâmetro — EQ-042', 'RBC-78451/26', -340, 25, 'Multiparâmetro'],
+    ['Multiparâmetro — EQ-043', 'RBC-66120/25', -400, -35, 'Multiparâmetro'],
+    ['Turbidímetro — EQ-051', 'CAL-2025-1180', -500, null, 'Turbidímetro'], ['Turbidímetro — EQ-052', 'CAL-2026-0212', -60, null, 'Turbidímetro'],
+  ].map(([equipamento, numero_certificado, cal, val, tipo_equipamento]) => {
     const b = pdf(`CERTIFICADO DE CALIBRACAO\n\n${equipamento}\nCertificado: ${numero_certificado}\n\n(Documento ficticio - modo demonstracao)`);
-    const d = { id: nid('d'), categoria: 'Certificado de calibração', equipamento, numero_certificado, data_calibracao: somaDias(cal), validade: somaDias(val),
+    const d = { id: nid('d'), categoria: 'Certificado de calibração', tipo_equipamento, equipamento, numero_certificado, data_calibracao: somaDias(cal),
+      validade: val === null ? null : somaDias(val), validade_indeterminada: val === null,
       arquivo_path: nid('p'), arquivo_nome: `${numero_certificado}.pdf`, tamanho_bytes: b.size, ativo: true, created_at: new Date().toISOString() };
     blobs.set(d.arquivo_path, b); return d;
   });
@@ -440,7 +442,7 @@ const API = DEMO ? DemoAPI() : SupaAPI();
 const S = {
   perfil: null, relatorios: [], clientes: [], perfis: [],
   filtros: { q: '', ano: '', projeto: '', status: 'vigente', cliente: '' },
-  sort: { k: 'data_emissao', dir: -1 }, pagina: 1, sel: new Set(), aba: 'relatorios', statusU: null, documentos: [], abaCli: 'relatorios', filtroDoc: { q: '', categoria: '' },
+  sort: { k: 'data_emissao', dir: -1 }, pagina: 1, sel: new Set(), aba: 'relatorios', statusU: null, documentos: [], abaCli: 'relatorios', filtroDoc: { q: '', categoria: '', tipo: '' },
 };
 const isAdmin = () => S.perfil?.papel === 'admin';
 const app = () => $('#app');
@@ -479,7 +481,7 @@ async function entrar() {
 async function sair() {
   await API.logout();
   Object.assign(S, { perfil: null, relatorios: [], documentos: [], sel: new Set(), pagina: 1, statusU: null, abaCli: 'relatorios', aba: 'relatorios',
-    filtroDoc: { q: '', categoria: '' }, filtros: { q: '', ano: '', projeto: '', status: 'vigente', cliente: '' } });
+    filtroDoc: { q: '', categoria: '', tipo: '' }, filtros: { q: '', ano: '', projeto: '', status: 'vigente', cliente: '' } });
   viewLogin({ ok: 'Você saiu do portal.' });
 }
 
@@ -932,7 +934,19 @@ async function prepararItens(files, jaNaLista = []) {
 /* ---------------------------------------------------------------------
    Documentos gerais (certificados de calibração) — visíveis a todos os clientes
    --------------------------------------------------------------------- */
-function validadeBadge(v) {
+const TIPOS_EQUIP = ['Multiparâmetro', 'Turbidímetro'];
+const tiposEquip = () => [...new Set([...TIPOS_EQUIP, ...S.documentos.map(d => d.tipo_equipamento).filter(Boolean)])].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+// sugere o tipo pelo nome do arquivo
+function adivinhaTipo(nome) {
+  const n = norm(nome);
+  if (/turbid/.test(n)) return 'Turbidímetro';
+  if (/multi|sonda|hanna|ysi|aquatroll|horiba/.test(n)) return 'Multiparâmetro';
+  return '';
+}
+
+function validadeBadge(d) {
+  if (d.validade_indeterminada) return '<span class="badge b-vigente" title="Somente calibração inicial; a norma não exige recalibração periódica">Indeterminada</span><div class="sub">sem vencimento</div>';
+  const v = d.validade;
   if (!v) return '<span style="color:var(--muted)">—</span>';
   const dias = Math.round((new Date(v + 'T12:00:00') - new Date(hoje() + 'T12:00:00')) / 86400000);
   if (dias < 0) return `<span class="badge b-cancelado" title="Venceu em ${fmtData(v)}">Vencido</span><div class="sub">${fmtData(v)}</div>`;
@@ -940,18 +954,23 @@ function validadeBadge(v) {
   return `<span class="badge b-vigente">Válido</span><div class="sub">até ${fmtData(v)}</div>`;
 }
 
+const SEM_TIPO = '—sem tipo—';
 function docsFiltrados() {
   const f = S.filtroDoc, q = norm(f.q);
   return S.documentos.filter(d => (!f.categoria || d.categoria === f.categoria) &&
-    (!q || norm([d.equipamento, d.numero_certificado, d.categoria, d.arquivo_nome].join(' ')).includes(q)));
+    (!f.tipo || (f.tipo === SEM_TIPO ? !d.tipo_equipamento : d.tipo_equipamento === f.tipo)) &&
+    (!q || norm([d.equipamento, d.numero_certificado, d.categoria, d.tipo_equipamento, d.arquivo_nome].join(' ')).includes(q)));
 }
 
 function docsHtml() {
   const cats = [...new Set(S.documentos.map(d => d.categoria).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
-  const opt = (v, t) => `<option value="${esc(v)}"${S.filtroDoc.categoria === v ? ' selected' : ''}>${esc(t)}</option>`;
+  const tipos = [...new Set(S.documentos.map(d => d.tipo_equipamento).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  const semTipo = S.documentos.some(d => !d.tipo_equipamento);
+  const opt = (k, v, t) => `<option value="${esc(v)}"${S.filtroDoc[k] === v ? ' selected' : ''}>${esc(t)}</option>`;
   return `<div class="card"><div class="toolbar">
       <div class="busca">${ic('search')}<input class="in" id="fd-q" placeholder="Buscar por equipamento ou nº do certificado…" value="${esc(S.filtroDoc.q)}"></div>
-      ${cats.length > 1 ? `<select class="in" id="fd-cat">${opt('', 'Todas as categorias')}${cats.map(c => opt(c, c)).join('')}</select>` : ''}
+      ${tipos.length ? `<select class="in" id="fd-tipo">${opt('tipo', '', 'Todos os equipamentos')}${tipos.map(c => opt('tipo', c, c)).join('')}${semTipo ? opt('tipo', SEM_TIPO, 'Outros documentos') : ''}</select>` : ''}
+      ${cats.length > 1 ? `<select class="in" id="fd-cat">${opt('categoria', '', 'Todas as categorias')}${cats.map(c => opt('categoria', c, c)).join('')}</select>` : ''}
       <button class="btn" id="fd-zip">${ic('download')} Baixar todos (ZIP)</button>
     </div><div id="lista-docs"></div></div>`;
 }
@@ -960,6 +979,7 @@ function ligarDocs() {
   let t;
   $('#fd-q').oninput = e => { clearTimeout(t); t = setTimeout(() => { S.filtroDoc.q = e.target.value; renderDocs(); }, 180); };
   const c = $('#fd-cat'); if (c) c.onchange = () => { S.filtroDoc.categoria = c.value; renderDocs(); };
+  const tp = $('#fd-tipo'); if (tp) tp.onchange = () => { S.filtroDoc.tipo = tp.value; renderDocs(); };
   $('#fd-zip').onclick = async e => {
     const l = docsFiltrados().filter(d => d.ativo !== false); if (!l.length) return toast('Nenhum documento para baixar.', 'erro');
     await comBotao(e.currentTarget, async () => {
@@ -974,16 +994,27 @@ function ligarDocs() {
 }
 
 function renderDocs() {
-  const l = docsFiltrados(), adm = isAdmin();
+  const adm = isAdmin();
+  const chave = d => d.tipo_equipamento || '\uffff';  // sem tipo vai para o fim
+  const l = docsFiltrados().sort((a, b) => chave(a).localeCompare(chave(b), 'pt-BR') || (a.equipamento || '').localeCompare(b.equipamento || '', 'pt-BR'));
+  const agrupar = S.documentos.some(d => d.tipo_equipamento);
+  const ncol = adm ? 6 : 5;
+  let grupoAtual = null;
+  const cab = d => {
+    if (!agrupar || chave(d) === grupoAtual) return '';
+    grupoAtual = chave(d);
+    const n = l.filter(x => chave(x) === grupoAtual).length;
+    return `<tr class="grupo"><td colspan="${ncol}">${esc(d.tipo_equipamento || 'Outros documentos')} <span>(${n})</span></td></tr>`;
+  };
   const el = $('#lista-docs'); if (!el) return;
   el.innerHTML = !l.length
     ? `<div class="vazio">${ic('file')}<div>${S.documentos.length ? 'Nenhum documento encontrado.' : adm ? 'Nenhum certificado publicado. Clique em “Publicar certificados”.' : 'Nenhum certificado disponível no momento.'}</div></div>`
     : `<div class="tb-wrap"><table class="tb resp"><thead><tr><th>Equipamento / documento</th><th>Nº do certificado</th><th>Calibração</th><th>Validade</th>${adm ? '<th>Situação</th>' : ''}<th></th></tr></thead><tbody>
-      ${l.map(d => `<tr data-id="${d.id}">
-        <td data-l="Equipamento"><b>${esc(d.equipamento)}</b><div class="sub">${esc(d.categoria || '')}</div></td>
+      ${l.map(d => `${cab(d)}<tr data-id="${d.id}">
+        <td data-l="Equipamento"><b>${esc(d.equipamento)}</b><div class="sub">${esc([d.tipo_equipamento, d.categoria].filter(Boolean).join(' · '))}</div></td>
         <td data-l="Nº certificado">${esc(d.numero_certificado || '—')}</td>
         <td data-l="Calibração">${fmtData(d.data_calibracao)}</td>
-        <td data-l="Validade">${validadeBadge(d.validade)}</td>
+        <td data-l="Validade">${validadeBadge(d)}</td>
         ${adm ? `<td data-l="Situação">${d.ativo ? '<span class="badge b-vigente">Visível</span>' : '<span class="badge b-inativo">Oculto</span>'}</td>` : ''}
         <td class="acoes"><button class="icon-btn" data-d="ver" title="Visualizar">${ic('eye')}</button><button class="icon-btn" data-d="baixar" title="Baixar">${ic('download')}</button>
           ${adm ? `<button class="icon-btn" data-d="edit" title="Editar / substituir arquivo">${ic('edit')}</button><button class="icon-btn" data-d="del" title="Excluir">${ic('trash')}</button>` : ''}</td>
@@ -1015,6 +1046,7 @@ function modalNovosDocumentos() {
     <div class="msg info">Os documentos publicados aqui ficam disponíveis para <b>todos os clientes</b> na aba “Certificados de calibração”.</div>
     <label class="f">Categoria<input class="in" id="nd-cat" value="Certificado de calibração" list="dl-cat"><datalist id="dl-cat">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
     <div class="drop" id="drop-doc">${ic('upload')}<div><b>Arraste os certificados</b> ou clique para selecionar</div><small>Pode enviar vários de uma vez — um registro por arquivo</small><input type="file" hidden></div>
+    <datalist id="dl-tipo">${tiposEquip().map(c => `<option value="${esc(c)}">`).join('')}</datalist>
     <div class="hist" id="nd-lista"></div>`,
     `<button class="btn" data-fechar>Cancelar</button><button class="btn btn-verde" id="nd-pub">${ic('upload')} Publicar</button>`);
   const lista = $('#nd-lista', m.el);
@@ -1022,14 +1054,18 @@ function modalNovosDocumentos() {
     lista.innerHTML = itens.map((it, i) => `<div class="hist-item" style="flex-direction:column;align-items:stretch" data-i="${i}">
         <div style="display:flex;justify-content:space-between;gap:8px"><span style="font-size:12px;color:var(--muted);word-break:break-all">${ic('file', 'i i-sm')}${esc(it.file.name)} · ${fmtBytes(it.file.size)}</span>
           <button type="button" class="icon-btn" data-rm="${i}" title="Remover">${ic('x')}</button></div>
-        <label class="f">Equipamento<input class="in" data-k="equipamento" value="${esc(it.meta.equipamento)}"></label>
+        <div class="grid2"><label class="f">Tipo de equipamento<input class="in" data-k="tipo_equipamento" list="dl-tipo" placeholder="Multiparâmetro, Turbidímetro…" value="${esc(it.meta.tipo_equipamento || '')}"></label>
+          <label class="f">Equipamento<input class="in" data-k="equipamento" value="${esc(it.meta.equipamento)}"></label></div>
         <div class="grid3"><label class="f">Nº do certificado<input class="in" data-k="numero_certificado" value="${esc(it.meta.numero_certificado || '')}"></label>
           <label class="f">Data da calibração<input class="in" type="date" data-k="data_calibracao" value="${esc(it.meta.data_calibracao || '')}"></label>
-          <label class="f">Validade<input class="in" type="date" data-k="validade" value="${esc(it.meta.validade || '')}"></label></div>
+          <label class="f">Validade<input class="in" type="date" data-k="validade" value="${esc(it.meta.validade || '')}"${it.meta.validade_indeterminada ? ' disabled' : ''}>
+            <span class="chk-ind"><input type="checkbox" data-ind${it.meta.validade_indeterminada ? ' checked' : ''}> Indeterminada</span></label></div>
       </div>`).join('');
     $$('[data-i]', lista).forEach(row => {
       const it = itens[+row.dataset.i];
       $$('[data-k]', row).forEach(inp => inp.oninput = () => { it.meta[inp.dataset.k] = inp.value; });
+      const ind = $('[data-ind]', row), val = $('[data-k="validade"]', row);
+      ind.onchange = () => { it.meta.validade_indeterminada = ind.checked; if (ind.checked) { val.value = ''; it.meta.validade = ''; } val.disabled = ind.checked; };
     });
     $$('[data-rm]', lista).forEach(b => b.onclick = () => { itens.splice(+b.dataset.rm, 1); render(); });
   };
@@ -1038,7 +1074,9 @@ function modalNovosDocumentos() {
       if (f.size > MAX_ARQ) { toast(`${f.name}: acima de 50 MB.`, 'erro'); continue; }
       const hash = await sha256(f);
       if (itens.some(x => x.hash === hash) || S.documentos.some(d => d.hash_sha256 === hash)) { toast(`${f.name} já foi enviado.`, 'erro'); continue; }
-      itens.push({ file: f, hash, meta: { equipamento: f.name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' '), numero_certificado: '', data_calibracao: '', validade: '' } });
+      const tipo = adivinhaTipo(f.name);
+      itens.push({ file: f, hash, meta: { tipo_equipamento: tipo, equipamento: f.name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' '), numero_certificado: '', data_calibracao: '', validade: '',
+        validade_indeterminada: tipo === 'Turbidímetro' } });
     }
     render();
   }, true);
@@ -1046,8 +1084,9 @@ function modalNovosDocumentos() {
     if (!itens.length) return toast('Adicione ao menos um arquivo.', 'erro');
     const categoria = $('#nd-cat', m.el).value.trim() || 'Certificado de calibração';
     for (const it of itens) if (!it.meta.equipamento.trim()) return toast('Informe o equipamento de todos os arquivos.', 'erro');
-    const payload = itens.map(it => ({ file: it.file, hash: it.hash, meta: { categoria, equipamento: it.meta.equipamento.trim(),
-      numero_certificado: it.meta.numero_certificado.trim() || null, data_calibracao: it.meta.data_calibracao || null, validade: it.meta.validade || null } }));
+    const payload = itens.map(it => ({ file: it.file, hash: it.hash, meta: { categoria, tipo_equipamento: (it.meta.tipo_equipamento || '').trim() || null, equipamento: it.meta.equipamento.trim(),
+      numero_certificado: it.meta.numero_certificado.trim() || null, data_calibracao: it.meta.data_calibracao || null,
+      validade: it.meta.validade_indeterminada ? null : (it.meta.validade || null), validade_indeterminada: !!it.meta.validade_indeterminada } }));
     await comBotao(e.currentTarget, async () => {
       try {
         const novos = await API.publicarDocumentos(payload);
@@ -1061,16 +1100,20 @@ function modalNovosDocumentos() {
 function modalDocumento(d) {
   let novo = null;
   const m = modal('Editar documento', `<form id="f-doc" style="display:flex;flex-direction:column;gap:12px">
-      <label class="f">Categoria<input class="in" name="categoria" value="${esc(d.categoria || '')}"></label>
+      <div class="grid2"><label class="f">Categoria<input class="in" name="categoria" value="${esc(d.categoria || '')}"></label>
+        <label class="f">Tipo de equipamento<input class="in" name="tipo_equipamento" list="dl-tipo2" placeholder="Multiparâmetro, Turbidímetro…" value="${esc(d.tipo_equipamento || '')}">
+          <datalist id="dl-tipo2">${tiposEquip().map(c => `<option value="${esc(c)}">`).join('')}</datalist></label></div>
       <label class="f">Equipamento / documento<input class="in" name="equipamento" value="${esc(d.equipamento)}"></label>
       <div class="grid3"><label class="f">Nº do certificado<input class="in" name="numero_certificado" value="${esc(d.numero_certificado || '')}"></label>
         <label class="f">Data da calibração<input class="in" type="date" name="data_calibracao" value="${esc(d.data_calibracao || '')}"></label>
-        <label class="f">Validade<input class="in" type="date" name="validade" value="${esc(d.validade || '')}"></label></div>
+        <label class="f">Validade<input class="in" type="date" name="validade" value="${esc(d.validade || '')}"${d.validade_indeterminada ? ' disabled' : ''}>
+          <span class="chk-ind"><input type="checkbox" name="indeterminada"${d.validade_indeterminada ? ' checked' : ''}> Indeterminada</span></label></div>
       <label class="chk" style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="ativo"${d.ativo ? ' checked' : ''}> Visível para os clientes</label>
       <div><div style="font-weight:500;font-size:13px;margin-bottom:4px">Arquivo atual: ${esc(d.arquivo_nome)}</div>
         <div class="drop" id="drop-sub">${ic('upload')}<div>Arraste um arquivo para <b>substituir</b> (ex.: certificado renovado)</div><input type="file" hidden></div></div>
     </form>`, `<button class="btn" data-fechar>Cancelar</button><button class="btn btn-pri" id="salvar">Salvar</button>`);
   const f = $('#f-doc', m.el), drop = $('#drop-sub', m.el);
+  f.indeterminada.onchange = () => { if (f.indeterminada.checked) f.validade.value = ''; f.validade.disabled = f.indeterminada.checked; };
   const escolher = async file => {
     if (file.size > MAX_ARQ) return toast('Arquivo acima de 50 MB.', 'erro');
     novo = { file, hash: await sha256(file) };
@@ -1081,9 +1124,9 @@ function modalDocumento(d) {
   ligarDrop(drop, escolher);
   $('#salvar', m.el).onclick = async e => {
     if (!f.equipamento.value.trim()) return toast('Informe o equipamento.', 'erro');
-    const patch = { categoria: f.categoria.value.trim() || 'Certificado de calibração', equipamento: f.equipamento.value.trim(),
-      numero_certificado: f.numero_certificado.value.trim() || null, data_calibracao: f.data_calibracao.value || null,
-      validade: f.validade.value || null, ativo: f.ativo.checked };
+    const patch = { categoria: f.categoria.value.trim() || 'Certificado de calibração', tipo_equipamento: f.tipo_equipamento.value.trim() || null,
+      equipamento: f.equipamento.value.trim(), numero_certificado: f.numero_certificado.value.trim() || null, data_calibracao: f.data_calibracao.value || null,
+      validade: f.indeterminada.checked ? null : (f.validade.value || null), validade_indeterminada: f.indeterminada.checked, ativo: f.ativo.checked };
     await comBotao(e.currentTarget, async () => {
       try {
         const salvo = await API.atualizarDocumento(d, patch, novo);

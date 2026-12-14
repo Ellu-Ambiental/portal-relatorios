@@ -31,6 +31,19 @@ const nomeUnico = (r, a) => `${safe(r.numero)}_rev${r.revisao}${extDe(a.arquivo_
 const TIPOS_OK = /\.(pdf|xlsx?|docx?|csv|jpe?g|png|zip)$/i;
 const ACCEPT = '.pdf,.xls,.xlsx,.doc,.docx,.csv,.jpg,.jpeg,.png,.zip';
 const MAX_ARQ = 52428800;
+// Classifica o arquivo pelo nome: rótulo exibido, ordem no relatório e aviso ao cliente
+const AVISO_PLANILHA = 'Dados para conveniência — o documento oficial é o relatório em PDF.';
+function classeArquivo(nome) {
+  const n = String(nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const ext = extDe(nome);
+  if (/formulario/.test(n)) return { rotulo: 'Formulários', ordem: 3, interno: true };
+  if (/fotos|fotografic/.test(n) && ext === '.pdf') return { rotulo: 'Relatório fotográfico', ordem: 1 };
+  if (/\.(xlsx?|csv)$/.test(ext)) return { rotulo: /fisico.?quimic/.test(n) ? 'Físico-químicos (planilha)' : 'Planilha', ordem: 2, aviso: AVISO_PLANILHA };
+  if (ext === '.pdf') return { rotulo: 'Relatório', ordem: 0 };
+  return { rotulo: 'Anexo', ordem: 4 };
+}
+const ordenarItens = itens => itens.slice().sort((a, b) => classeArquivo(a.file.name).ordem - classeArquivo(b.file.name).ordem);
+const badgeClasse = c => `<span class="badge b-tipo">${esc(c.rotulo)}</span>`;
 const achaHash = h => { for (const r of S.relatorios) { const a = r.arquivos.find(a => a.hash_sha256 === h); if (a) return { r, a }; } return null; };
 const iniciais = n => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(p => p[0]).join('').toUpperCase();
 
@@ -856,7 +869,8 @@ function modalHistorico(numero) {
 function arquivosHtml(r) {
   const adm = isAdmin();
   return r.arquivos.map((a, i) => `<div class="hist-item" data-aid="${a.id}">
-      <div style="min-width:0"><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${ic('file')}<b style="word-break:break-all">${esc(a.arquivo_nome)}</b>${i === 0 ? '<span class="badge b-admin">Principal</span>' : ''}</div>
+      <div style="min-width:0"><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${ic('file')}<b style="word-break:break-all">${esc(a.arquivo_nome)}</b>${badgeClasse(classeArquivo(a.arquivo_nome))}${i === 0 ? '<span class="badge b-admin">Principal</span>' : ''}</div>
+        ${classeArquivo(a.arquivo_nome).aviso ? `<div class="aviso-arq">${esc(classeArquivo(a.arquivo_nome).aviso)}</div>` : ''}
         <div style="color:var(--muted);font-size:12px;margin-top:2px">${fmtBytes(a.tamanho_bytes)} · SHA-256 <span class="codigo" style="font-size:10px;word-break:break-all">${esc(a.hash_sha256 || '')}</span></div></div>
       <div style="white-space:nowrap"><button class="icon-btn" data-fa="ver" title="Visualizar">${ic('eye')}</button><button class="icon-btn" data-fa="baixar" title="Baixar">${ic('download')}</button>
         ${adm && r.arquivos.length > 1 ? `<button class="icon-btn" data-fa="rm" title="Remover arquivo">${ic('trash')}</button>` : ''}</div>
@@ -1323,7 +1337,7 @@ function modalPublicar(base = null) {
         <input class="in" name="codigo_validacao" maxlength="20" style="text-transform:uppercase;font-family:ui-monospace,monospace" placeholder="Gerado automaticamente"></label>
       <label class="f" id="lb-motivo"${base ? '' : ' style="display:none"'}>Motivo da revisão<input class="in" name="motivo_revisao" placeholder="Ex.: correção da identificação da amostra"></label>
       <div><div style="font-weight:500;font-size:13px;margin-bottom:4px">Arquivos</div>
-        <div class="drop" id="drop-pub">${ic('upload')}<div><b>Arraste os arquivos</b> ou clique para selecionar</div><small>PDF, Excel, Word, CSV, imagem ou ZIP · até 50 MB cada · o 1º é o relatório principal</small><input type="file" hidden></div>
+        <div class="drop" id="drop-pub">${ic('upload')}<div><b>Arraste os arquivos</b> ou clique para selecionar</div><small>Relatório (PDF), relatório fotográfico (PDF) e planilha de físico-químicos (Excel) · até 50 MB cada · ordenados automaticamente, o relatório fica como principal</small><input type="file" hidden></div>
         <div class="hist" id="lista-pub" style="margin-top:8px"></div></div>
       <datalist id="dl-proj">${[...new Set(S.relatorios.map(r => r.projeto).filter(Boolean))].map(x => `<option value="${esc(x)}">`).join('')}</datalist>
     </form>`,
@@ -1344,13 +1358,18 @@ function modalPublicar(base = null) {
   const lista = $('#lista-pub', m.el);
   const renderItens = () => {
     lista.innerHTML = itens.map((it, i) => `<div class="hist-item"><div style="min-width:0">${ic('file')} <b style="word-break:break-all">${esc(it.file.name)}</b>
-        ${i === 0 ? '<span class="badge b-admin">Principal</span>' : ''}<div style="color:var(--muted);font-size:12px">${fmtBytes(it.file.size)}</div></div>
+        ${badgeClasse(classeArquivo(it.file.name))}${i === 0 ? '<span class="badge b-admin">Principal</span>' : ''}<div style="color:var(--muted);font-size:12px">${fmtBytes(it.file.size)}</div></div>
       <div style="white-space:nowrap">${i > 0 ? `<button type="button" class="icon-btn" data-up="${i}" title="Tornar principal">${ic('undo')}</button>` : ''}
         <button type="button" class="icon-btn" data-rm="${i}" title="Remover">${ic('x')}</button></div></div>`).join('');
     $$('[data-rm]', lista).forEach(b => b.onclick = () => { itens.splice(+b.dataset.rm, 1); renderItens(); });
     $$('[data-up]', lista).forEach(b => b.onclick = () => { const [x] = itens.splice(+b.dataset.up, 1); itens.unshift(x); renderItens(); });
   };
-  ligarDrop($('#drop-pub', m.el), async files => { itens = itens.concat(await prepararItens(files, itens)); renderItens(); }, true);
+  ligarDrop($('#drop-pub', m.el), async files => {
+    const novos = await prepararItens(files, itens);
+    novos.filter(it => classeArquivo(it.file.name).interno).forEach(it =>
+      toast(`${it.file.name}: parece documento interno (OS/plano de amostragem). Confirme se deve ir para o cliente.`, 'erro'));
+    itens = ordenarItens(itens.concat(novos)); renderItens();
+  }, true);
 
   $('#pub', m.el).onclick = async e => {
     const cliente_id = base ? base.cliente_id : f.cliente_id.value;
@@ -1361,6 +1380,7 @@ function modalPublicar(base = null) {
     if (!f.projeto.value.trim()) return toast('Informe o projeto.', 'erro');
     if (!f.data_emissao.value) return toast('Informe a data de emissão.', 'erro');
     if (!itens.length) return toast('Adicione ao menos um arquivo.', 'erro');
+    if (extDe(itens[0].file.name) !== '.pdf') return toast('O arquivo principal deve ser o relatório em PDF.', 'erro');
     const outroCliente = S.relatorios.find(r => r.numero === numero && r.cliente_id !== cliente_id);
     if (outroCliente) return toast(`O nº ${numero} já pertence a outro cliente (${outroCliente.cliente?.nome}).`, 'erro');
     const ex = S.relatorios.filter(r => r.numero === numero);

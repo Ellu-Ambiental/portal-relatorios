@@ -204,3 +204,7 @@ svg.i.i-sm{width:13px;height:13px;vertical-align:-2px;margin-right:2px}
   .tb.resp tr.grupo td{display:block}
   .tb.resp tr.grupo td::before{content:none}
 }
+
+/* tipo do arquivo no relatório (relatório / fotográfico / planilha) */
+.b-tipo{background:#eef3ec;color:#3d6b35;margin-left:4px}
+.aviso-arq{font-size:12px;color:#8a5a00;background:#fff7e6;border:1px solid #f3dfb0;border-radius:6px;padding:4px 8px;margin-top:4px}

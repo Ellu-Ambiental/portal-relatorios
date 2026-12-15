@@ -766,7 +766,7 @@ function renderLista() {
           <button class="icon-btn" data-a="ver" title="${r.arquivos.length > 1 ? 'Ver arquivos' : 'Visualizar'}">${ic('eye')}</button>
           <button class="icon-btn" data-a="baixar" title="${r.arquivos.length > 1 ? 'Baixar todos (ZIP)' : 'Baixar'}">${ic('download')}</button>
           ${revs(r.numero) > 1 ? `<button class="icon-btn" data-a="hist" title="Histórico de revisões">${ic('history')}</button>` : ''}
-          <button class="icon-btn" data-a="info" title="Detalhes e código de validação">${ic('qr')}</button>
+          <button class="icon-btn" data-a="info" title="Validação (QR code)">${ic('qr')}</button>
           ${adm ? `<button class="icon-btn" data-a="rev" title="Publicar nova revisão">${ic('upload')}</button>
             ${r.status === 'cancelado' ? `<button class="icon-btn" data-a="reativar" title="Reativar">${ic('undo')}</button>`
               : `<button class="icon-btn" data-a="cancelar" title="Cancelar relatório">${ic('ban')}</button>`}` : ''}
@@ -833,7 +833,7 @@ async function acao(a, r, btn) {
         else await zipRelatorios([r], `${safe(r.numero)}_rev${r.revisao}.zip`);
       });
     } else if (a === 'hist') modalHistorico(r.numero);
-    else if (a === 'info') modalInfo(r);
+    else if (a === 'info') modalInfo(r, 'Validação do relatório', true);
     else if (a === 'rev') modalPublicar(r);
     else if (a === 'cancelar') {
       if (!await confirmar('Cancelar relatório', `O relatório <b>${esc(r.numero)} rev. ${r.revisao}</b> deixará de aparecer para o cliente e a validação pública indicará <b>cancelado</b>.`, 'Cancelar relatório', true)) return;
@@ -877,16 +877,16 @@ function arquivosHtml(r) {
     </div>`).join('');
 }
 
-function modalInfo(r, titulo = 'Detalhes do relatório') {
+function modalInfo(r, titulo = 'Detalhes do relatório', comQr = false) {
   const link = linkValidacao(r.codigo_validacao);
-  const m = modal(titulo, `
+  const m = modal(titulo, `${comQr ? `
     <div class="qr-box"><div id="qr"></div><div style="flex:1;min-width:200px">
       <div style="color:var(--muted);font-size:12px">Código de validação</div>
       <div style="font-size:22px;font-weight:700;font-family:ui-monospace,monospace;letter-spacing:2px;color:var(--azul)">${esc(r.codigo_validacao)}</div>
       <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
         <button class="btn btn-sm" id="cp-cod">${ic('copy')} Copiar código</button><button class="btn btn-sm" id="cp-link">${ic('copy')} Copiar link</button></div>
       <div style="color:var(--muted);font-size:12px;margin-top:8px">Terceiros podem conferir a autenticidade deste relatório pelo QR code ou pelo código.</div>
-    </div></div>
+    </div></div>` : ''}
     <div class="valid-res" style="background:#fafbfc;border:1px solid var(--borda)"><dl>
       <dt>Relatório</dt><dd>${esc(r.numero)} — Rev. ${r.revisao} ${statusBadge(r.status)}</dd>
       ${isAdmin() ? `<dt>Cliente</dt><dd>${esc(r.cliente?.nome || '')}</dd>` : ''}
@@ -897,12 +897,14 @@ function modalInfo(r, titulo = 'Detalhes do relatório') {
       ${isAdmin() ? `<span><button class="btn btn-sm" id="add-arq">${ic('plus')} Adicionar arquivo</button><input type="file" id="inp-add" multiple hidden accept="${ACCEPT}"></span>` : ''}</div>
       <div class="hist" id="lst-arq">${arquivosHtml(r)}</div></div>`,
     `<button class="btn" data-fechar>Fechar</button><button class="btn btn-pri" id="dl">${ic('download')} ${r.arquivos.length > 1 ? 'Baixar todos (ZIP)' : 'Baixar'}</button>`);
-  try { new QRCode($('#qr', m.el), { text: link, width: 116, height: 116, correctLevel: QRCode.CorrectLevel.M }); } catch (_) {}
-  const copiar = (t, msg) => navigator.clipboard.writeText(t).then(() => toast(msg, 'ok'), () => prompt('Copie:', t));
-  $('#cp-cod', m.el).onclick = () => copiar(r.codigo_validacao, 'Código copiado.');
-  $('#cp-link', m.el).onclick = () => copiar(link, 'Link de validação copiado.');
+  if (comQr) {
+    try { new QRCode($('#qr', m.el), { text: link, width: 116, height: 116, correctLevel: QRCode.CorrectLevel.M }); } catch (_) {}
+    const copiar = (t, msg) => navigator.clipboard.writeText(t).then(() => toast(msg, 'ok'), () => prompt('Copie:', t));
+    $('#cp-cod', m.el).onclick = () => copiar(r.codigo_validacao, 'Código copiado.');
+    $('#cp-link', m.el).onclick = () => copiar(link, 'Link de validação copiado.');
+  }
   $('#dl', m.el).onclick = e => acao('baixar', r, e.currentTarget);
-  const reabrir = () => { m.fechar(); renderLista(); modalInfo(r, titulo); };
+  const reabrir = () => { m.fechar(); renderLista(); modalInfo(r, titulo, comQr); };
   $$('#lst-arq [data-aid]', m.el).forEach(it => {
     const a = r.arquivos.find(x => String(x.id) === it.dataset.aid);
     $$('[data-fa]', it).forEach(b => b.onclick = async () => {
@@ -1243,12 +1245,12 @@ function renderAba() {
     head.innerHTML = `<button class="btn btn-verde" id="novo-cli">${ic('plus')} Novo cliente</button>`;
     $('#novo-cli').onclick = () => modalCliente();
     const cont = id => ({ rel: S.relatorios.filter(r => r.cliente_id === id && r.status === 'vigente').length, usu: S.perfis.filter(p => p.cliente_id === id).length });
-    aba.innerHTML = `<div class="card"><div class="tb-wrap"><table class="tb resp"><thead><tr><th>Cliente</th><th>CNPJ</th><th>Contato</th><th>Relatórios</th><th>Usuários</th><th>Situação</th><th></th></tr></thead><tbody>
-      ${S.clientes.map(c => { const n = cont(c.id); return `<tr data-id="${c.id}"><td data-l="Cliente"><b>${esc(c.nome)}</b></td><td data-l="CNPJ">${esc(c.cnpj || '—')}</td>
-        <td data-l="Contato">${esc(c.email_contato || '—')}</td><td data-l="Relatórios">${n.rel}</td><td data-l="Usuários">${n.usu}</td>
+    aba.innerHTML = `<div class="card"><div class="tb-wrap"><table class="tb resp"><thead><tr><th>Razão social</th><th>CNPJ</th><th>Relatórios</th><th>Usuários</th><th>Situação</th><th></th></tr></thead><tbody>
+      ${S.clientes.map(c => { const n = cont(c.id); return `<tr data-id="${c.id}"><td data-l="Razão social"><b>${esc(c.nome)}</b></td><td data-l="CNPJ">${esc(c.cnpj || '—')}</td>
+        <td data-l="Relatórios">${n.rel}</td><td data-l="Usuários">${n.usu}</td>
         <td data-l="Situação">${c.ativo ? '<span class="badge b-vigente">Ativo</span>' : '<span class="badge b-inativo">Inativo</span>'}</td>
         <td class="acoes"><button class="icon-btn" data-a="ver-rel" title="Ver relatórios">${ic('file')}</button><button class="icon-btn" data-a="edit" title="Editar">${ic('edit')}</button></td></tr>`; }).join('')
-      || '<tr><td colspan="7" class="vazio">Nenhum cliente cadastrado.</td></tr>'}</tbody></table></div></div>`;
+      || '<tr><td colspan="6" class="vazio">Nenhum cliente cadastrado.</td></tr>'}</tbody></table></div></div>`;
     $$('#aba tr[data-id]').forEach(tr => {
       const c = S.clientes.find(x => x.id === tr.dataset.id);
       $('[data-a=edit]', tr).onclick = () => modalCliente(c);
@@ -1411,9 +1413,8 @@ function modalPublicar(base = null) {
 
 function modalCliente(c = null) {
   const m = modal(c ? 'Editar cliente' : 'Novo cliente', `<form id="f-cli" style="display:flex;flex-direction:column;gap:12px">
-      <label class="f">Razão social / nome<input class="in" name="nome" required value="${esc(c?.nome || '')}"></label>
-      <div class="grid2"><label class="f">CNPJ <span class="opt">(opcional)</span><input class="in" name="cnpj" value="${esc(c?.cnpj || '')}" placeholder="00.000.000/0000-00"></label>
-      <label class="f">E-mail de contato <span class="opt">(opcional)</span><input class="in" type="email" name="email_contato" value="${esc(c?.email_contato || '')}"></label></div>
+      <label class="f">Razão social<input class="in" name="nome" required value="${esc(c?.nome || '')}"></label>
+      <label class="f">CNPJ<input class="in" name="cnpj" required inputmode="numeric" value="${esc(c?.cnpj || '')}" placeholder="00.000.000/0000-00"></label>
       ${c ? `<label class="chk" style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="ativo"${c.ativo ? ' checked' : ''}> Cliente ativo (desmarcar bloqueia o acesso de todos os usuários dele)</label>` : ''}
     </form>`, `<button class="btn" data-fechar>Cancelar</button><button class="btn btn-pri" id="salvar">Salvar</button>`, 'sm');
   const f = $('#f-cli', m.el);
@@ -1422,8 +1423,9 @@ function modalCliente(c = null) {
     f.cnpj.value = d.replace(/^(\d{2})(\d)/, '$1.$2').replace(/^(\d{2})\.(\d{3})(\d)/, '$1.$2.$3').replace(/\.(\d{3})(\d)/, '.$1/$2').replace(/(\d{4})(\d)/, '$1-$2');
   };
   $('#salvar', m.el).onclick = async e => {
-    if (!f.nome.value.trim()) return toast('Informe o nome do cliente.', 'erro');
-    const dados = { nome: f.nome.value.trim(), cnpj: f.cnpj.value.trim() || null, email_contato: f.email_contato.value.trim() || null };
+    if (!f.nome.value.trim()) return toast('Informe a razão social.', 'erro');
+    if (f.cnpj.value.replace(/\D/g, '').length !== 14) return toast('Informe o CNPJ completo (14 dígitos).', 'erro');
+    const dados = { nome: f.nome.value.trim(), cnpj: f.cnpj.value.trim() };
     if (c) { dados.id = c.id; dados.ativo = f.ativo.checked; }
     await comBotao(e.currentTarget, async () => {
       try {

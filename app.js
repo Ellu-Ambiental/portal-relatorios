@@ -763,7 +763,7 @@ function renderLista() {
         <td data-l="Emissão">${fmtData(r.data_emissao)}</td>
         <td data-l="Status">${statusBadge(r.status)}</td>
         <td class="acoes">
-          <button class="icon-btn" data-a="ver" title="${r.arquivos.length > 1 ? 'Ver arquivos' : 'Visualizar'}">${ic('eye')}</button>
+          <button class="icon-btn" data-a="ver" title="Ver arquivos">${ic('eye')}</button>
           <button class="icon-btn" data-a="baixar" title="${r.arquivos.length > 1 ? 'Baixar todos (ZIP)' : 'Baixar'}">${ic('download')}</button>
           ${revs(r.numero) > 1 ? `<button class="icon-btn" data-a="hist" title="Histórico de revisões">${ic('history')}</button>` : ''}
           <button class="icon-btn" data-a="info" title="Validação (QR code)">${ic('qr')}</button>
@@ -826,14 +826,14 @@ async function acao(a, r, btn) {
   try {
     if (!r.arquivos.length && (a === 'ver' || a === 'baixar')) return toast('Este relatório não possui arquivos.', 'erro');
     if (a === 'ver') {
-      if (r.arquivos.length === 1) await abrirArquivo(r, r.arquivos[0]); else modalInfo(r);
+      modalInfo(r);
     } else if (a === 'baixar') {
       await comBotao(btn, async () => {
         if (r.arquivos.length === 1) await baixarArquivo(r, r.arquivos[0], nomeUnico(r, r.arquivos[0]));
         else await zipRelatorios([r], `${safe(r.numero)}_rev${r.revisao}.zip`);
       });
     } else if (a === 'hist') modalHistorico(r.numero);
-    else if (a === 'info') modalInfo(r, 'Validação do relatório', true);
+    else if (a === 'info') modalQr(r);
     else if (a === 'rev') modalPublicar(r);
     else if (a === 'cancelar') {
       if (!await confirmar('Cancelar relatório', `O relatório <b>${esc(r.numero)} rev. ${r.revisao}</b> deixará de aparecer para o cliente e a validação pública indicará <b>cancelado</b>.`, 'Cancelar relatório', true)) return;
@@ -877,34 +877,31 @@ function arquivosHtml(r) {
     </div>`).join('');
 }
 
-function modalInfo(r, titulo = 'Detalhes do relatório', comQr = false) {
+function modalQr(r) {
   const link = linkValidacao(r.codigo_validacao);
-  const m = modal(titulo, `${comQr ? `
+  const m = modal(`Validação — ${esc(r.numero)} rev. ${r.revisao}`, `
     <div class="qr-box"><div id="qr"></div><div style="flex:1;min-width:200px">
       <div style="color:var(--muted);font-size:12px">Código de validação</div>
       <div style="font-size:22px;font-weight:700;font-family:ui-monospace,monospace;letter-spacing:2px;color:var(--azul)">${esc(r.codigo_validacao)}</div>
       <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
         <button class="btn btn-sm" id="cp-cod">${ic('copy')} Copiar código</button><button class="btn btn-sm" id="cp-link">${ic('copy')} Copiar link</button></div>
       <div style="color:var(--muted);font-size:12px;margin-top:8px">Terceiros podem conferir a autenticidade deste relatório pelo QR code ou pelo código.</div>
-    </div></div>` : ''}
-    <div class="valid-res" style="background:#fafbfc;border:1px solid var(--borda)"><dl>
-      <dt>Relatório</dt><dd>${esc(r.numero)} — Rev. ${r.revisao} ${statusBadge(r.status)}</dd>
-      ${isAdmin() ? `<dt>Cliente</dt><dd>${esc(r.cliente?.nome || '')}</dd>` : ''}
-      <dt>Projeto</dt><dd>${esc(r.projeto || '—')}</dd><dt>Emissão</dt><dd>${fmtData(r.data_emissao)}</dd>
-      ${r.motivo_revisao ? `<dt>Motivo da revisão</dt><dd>${esc(r.motivo_revisao)}</dd>` : ''}</dl></div>
-    <div><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-      <b>Arquivos (${r.arquivos.length})</b>
-      ${isAdmin() ? `<span><button class="btn btn-sm" id="add-arq">${ic('plus')} Adicionar arquivo</button><input type="file" id="inp-add" multiple hidden accept="${ACCEPT}"></span>` : ''}</div>
+    </div></div>`, `<button class="btn" data-fechar>Fechar</button>`, 'sm');
+  try { new QRCode($('#qr', m.el), { text: link, width: 116, height: 116, correctLevel: QRCode.CorrectLevel.M }); } catch (_) {}
+  const copiar = (t, msg) => navigator.clipboard.writeText(t).then(() => toast(msg, 'ok'), () => prompt('Copie:', t));
+  $('#cp-cod', m.el).onclick = () => copiar(r.codigo_validacao, 'Código copiado.');
+  $('#cp-link', m.el).onclick = () => copiar(link, 'Link de validação copiado.');
+}
+
+function modalInfo(r, titulo = null) {
+  titulo = titulo || `Arquivos — ${esc(r.numero)} rev. ${r.revisao}`;
+  const m = modal(titulo, `
+    <div>${isAdmin() ? `<div style="display:flex;justify-content:flex-end;margin-bottom:8px">
+      <span><button class="btn btn-sm" id="add-arq">${ic('plus')} Adicionar arquivo</button><input type="file" id="inp-add" multiple hidden accept="${ACCEPT}"></span></div>` : ''}
       <div class="hist" id="lst-arq">${arquivosHtml(r)}</div></div>`,
-    `<button class="btn" data-fechar>Fechar</button><button class="btn btn-pri" id="dl">${ic('download')} ${r.arquivos.length > 1 ? 'Baixar todos (ZIP)' : 'Baixar'}</button>`);
-  if (comQr) {
-    try { new QRCode($('#qr', m.el), { text: link, width: 116, height: 116, correctLevel: QRCode.CorrectLevel.M }); } catch (_) {}
-    const copiar = (t, msg) => navigator.clipboard.writeText(t).then(() => toast(msg, 'ok'), () => prompt('Copie:', t));
-    $('#cp-cod', m.el).onclick = () => copiar(r.codigo_validacao, 'Código copiado.');
-    $('#cp-link', m.el).onclick = () => copiar(link, 'Link de validação copiado.');
-  }
-  $('#dl', m.el).onclick = e => acao('baixar', r, e.currentTarget);
-  const reabrir = () => { m.fechar(); renderLista(); modalInfo(r, titulo, comQr); };
+    `<button class="btn" data-fechar>Fechar</button>${r.arquivos.length > 1 ? `<button class="btn btn-pri" id="dl">${ic('download')} Baixar todos (ZIP)</button>` : ''}`);
+  $('#dl', m.el) && ($('#dl', m.el).onclick = e => acao('baixar', r, e.currentTarget));
+  const reabrir = () => { m.fechar(); renderLista(); modalInfo(r, titulo); };
   $$('#lst-arq [data-aid]', m.el).forEach(it => {
     const a = r.arquivos.find(x => String(x.id) === it.dataset.aid);
     $$('[data-fa]', it).forEach(b => b.onclick = async () => {
